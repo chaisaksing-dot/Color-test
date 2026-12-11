@@ -1,0 +1,295 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ทดสอบการมองสี (วาดจุดสีสดด้วย Canvas)</title>
+  <style>
+    body {
+      font-family: sans-serif;
+      max-width: 560px;
+      margin: 28px auto;
+      padding: 0 16px;
+      text-align: center;
+      background: #f5f6f8;
+      color: #222;
+    }
+    .card {
+      background: #fff;
+      border: 1px solid #e2e8f0;
+      border-radius: 16px;
+      padding: 20px;
+      box-shadow: 0 4px 14px rgba(0,0,0,0.05);
+    }
+    canvas#plate-canvas {
+      width: 260px;
+      height: 260px;
+      border-radius: 50%;
+      margin: 12px auto;
+      display: block;
+      background: #ffffff;
+    }
+    .input-row {
+      margin: 12px 0;
+    }
+    input[type="text"] {
+      font-size: 20px;
+      width: 140px;
+      text-align: center;
+      padding: 8px;
+      border: 2px solid #cbd5e1;
+      border-radius: 8px;
+    }
+    button {
+      font-size: 15px;
+      padding: 10px 16px;
+      margin: 4px;
+      border: none;
+      border-radius: 8px;
+      cursor: pointer;
+      background: #2563eb;
+      color: #fff;
+    }
+    button.secondary {
+      background: #64748b;
+    }
+    .summary-box {
+      text-align: left;
+      line-height: 1.7;
+      margin-top: 12px;
+    }
+    .disclaimer {
+      font-size: 12px;
+      color: #64748b;
+      margin-top: 16px;
+    }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h2>แบบทดสอบการมองสีเบื้องต้น</h2>
+
+    <div id="quiz-area">
+      <p id="progress"></p>
+      <canvas id="plate-canvas" width="260" height="260"></canvas>
+      <div class="input-row">
+        <input type="text" id="answer-input" placeholder="เลขที่เห็น" maxlength="3" />
+      </div>
+      <div>
+        <button onclick="submitAnswer('typed')">ส่งคำตอบ</button>
+        <button class="secondary" onclick="submitAnswer('none')">มองไม่เห็นตัวเลข</button>
+      </div>
+    </div>
+
+    <div id="result-area" style="display:none;">
+      <h3>สรุปผลการทดสอบ (10 ข้อ)</h3>
+      <div class="summary-box" id="summary-content"></div>
+      <button onclick="startNewRound()">เล่นรอบใหม่ (สุ่มวาดใหม่ 10 ข้อ)</button>
+    </div>
+
+    <p class="disclaimer">
+      * หมายเหตุ: เป็นแบบทดสอบเบื้องต้นบนหน้าจอ ไม่ใช่การวินิจฉัยทางการแพทย์ แนะนำให้ปรับความสว่างหน้าจอปกติและปิดโหมดถนอมสายตา/ฟิลเตอร์สี
+    </p>
+  </div>
+
+  <script>
+    const PALETTES = {
+      demo: {
+        bg: ["#cbd5e1", "#94a3b8", "#e2e8f0"],
+        fg: ["#ea580c", "#f97316", "#c2410c"]
+      },
+      redGreen: {
+        bg: ["#65a30d", "#84cc16", "#4d7c0f", "#a3e635"],
+        fg: ["#dc2626", "#b91c1c", "#9a3412", "#b45309"]
+      },
+      blueYellow: {
+        bg: ["#0284c7", "#0ea5e9", "#06b6d4", "#38bdf8"],
+        fg: ["#eab308", "#f59e0b", "#fb7185", "#f43f5e"]
+      },
+      luminance: {
+        bg: ["#64748b", "#475569", "#78716c"],
+        fg: ["#71717a", "#52525b", "#57534e"]
+      }
+    };
+
+    const SAMPLE_NUMBERS = ["12", "8", "6", "74", "26", "42", "16", "35", "96", "5", "73", "19", "4", "29", "83", "57", "45", "68"];
+
+    function pickRandom(arr) {
+      return arr[Math.floor(Math.random() * arr.length)];
+    }
+
+    function shuffle(arr) {
+      const copy = [...arr];
+      for (let i = copy.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [copy[i], copy[j]] = [copy[j], copy[i]];
+      }
+      return copy;
+    }
+
+    // สร้างชุดโจทย์ 10 ข้อต่อรอบ โดยสุ่มกลุ่มสีและตัวเลข
+    function buildRoundQuestions() {
+      const groups = [
+        ...Array(1).fill("demo"),
+        ...Array(5).fill("redGreen"),
+        ...Array(2).fill("blueYellow"),
+        ...Array(2).fill("luminance")
+      ];
+      return shuffle(groups).map((group, idx) => ({
+        index: idx + 1,
+        group,
+        answer: pickRandom(SAMPLE_NUMBERS)
+      }));
+    }
+
+    // วาดภาพจุดสีซ่อนตัวเลขลงบน Canvas
+    function drawDotPlate(canvas, numberText, group) {
+      const ctx = canvas.getContext("2d");
+      const w = canvas.width;
+      const h = canvas.height;
+      const cx = w / 2;
+      const cy = h / 2;
+      const maxRadius = Math.min(w, h) / 2 - 4;
+
+      ctx.clearRect(0, 0, w, h);
+
+      // Canvas ลับสำหรับเช็กว่าจุดอยู่บนตัวเลขหรือไม่
+      const maskCanvas = document.createElement("canvas");
+      maskCanvas.width = w;
+      maskCanvas.height = h;
+      const mctx = maskCanvas.getContext("2d");
+      mctx.fillStyle = "#000000";
+      mctx.fillRect(0, 0, w, h);
+      mctx.fillStyle = "#ffffff";
+      mctx.textAlign = "center";
+      mctx.textBaseline = "middle";
+      mctx.font = numberText.length === 1 ? "bold 120px sans-serif" : "bold 96px sans-serif";
+      mctx.fillText(numberText, cx, cy + 4);
+      const maskData = mctx.getImageData(0, 0, w, h).data;
+
+      const palette = PALETTES[group] || PALETTES.demo;
+      const placedCircles = [];
+      const attempts = 2200;
+
+      for (let i = 0; i < attempts; i++) {
+        const r = 4 + Math.random() * 5.5; // ขนาดจุด 4 - 9.5 px
+        const angle = Math.random() * Math.PI * 2;
+        const dist = Math.sqrt(Math.random()) * (maxRadius - r - 2);
+        const x = cx + Math.cos(angle) * dist;
+        const y = cy + Math.sin(angle) * dist;
+
+        // กันจุดทับซ้อนกันเกินไป
+        let overlap = false;
+        for (const c of placedCircles) {
+          const dx = c.x - x;
+          const dy = c.y - y;
+          const minDist = c.r + r + 1.2;
+          if (dx * dx + dy * dy < minDist * minDist) {
+            overlap = true;
+            break;
+          }
+        }
+        if (overlap) continue;
+
+        const px = Math.min(w - 1, Math.max(0, Math.round(x)));
+        const py = Math.min(h - 1, Math.max(0, Math.round(y)));
+        const isDigit = maskData[(py * w + px) * 4] > 128;
+
+        ctx.beginPath();
+        ctx.arc(x, y, r, 0, Math.PI * 2);
+        ctx.fillStyle = isDigit ? pickRandom(palette.fg) : pickRandom(palette.bg);
+        ctx.fill();
+
+        placedCircles.push({ x, y, r });
+      }
+    }
+
+    let roundQuestions = [];
+    let currentIndex = 0;
+    let userRecords = [];
+
+    function startNewRound() {
+      roundQuestions = buildRoundQuestions();
+      currentIndex = 0;
+      userRecords = [];
+
+      document.getElementById("result-area").style.display = "none";
+      document.getElementById("quiz-area").style.display = "block";
+      renderQuestion();
+    }
+
+    function renderQuestion() {
+      const q = roundQuestions[currentIndex];
+      document.getElementById("progress").innerText = `ข้อที่ ${currentIndex + 1} / ${roundQuestions.length}`;
+      const canvas = document.getElementById("plate-canvas");
+      drawDotPlate(canvas, q.answer, q.group);
+
+      const input = document.getElementById("answer-input");
+      input.value = "";
+      input.focus();
+    }
+
+    function submitAnswer(mode) {
+      const q = roundQuestions[currentIndex];
+      const rawInput = document.getElementById("answer-input").value.trim();
+      const given = mode === "none" ? "none" : rawInput;
+
+      if (mode === "typed" && given === "") {
+        alert("กรุณาพิมพ์ตัวเลข หรือกด 'มองไม่เห็นตัวเลข'");
+        return;
+      }
+
+      userRecords.push({
+        question: q,
+        given,
+        isCorrect: given === q.answer
+      });
+
+      currentIndex++;
+      if (currentIndex < roundQuestions.length) {
+        renderQuestion();
+      } else {
+        showSummary();
+      }
+    }
+
+    function showSummary() {
+      document.getElementById("quiz-area").style.display = "none";
+      document.getElementById("result-area").style.display = "block";
+
+      const wrong = userRecords.filter(r => !r.isCorrect);
+      const countWrong = (grp) => wrong.filter(r => r.question.group === grp).length;
+
+      const rgWrong = countWrong("redGreen");
+      const byWrong = countWrong("blueYellow");
+      const luWrong = countWrong("luminance");
+      const dmWrong = countWrong("demo");
+
+      let html = `<p><strong>ตอบถูก:</strong> ${10 - wrong.length} / 10 ข้อ</p>`;
+
+      if (wrong.length === 0) {
+        html += `<p>✅ รอบนี้แยกตัวเลขได้ครบทั้ง 10 ข้อครับ</p>`;
+      } else {
+        html += `<p><strong>สรุปจุดที่ตอบไม่ตรง / มองไม่เห็น:</strong></p><ul>`;
+        if (rgWrong > 0) {
+          html += `<li>กลุ่ม <strong>แดง-เขียว</strong> ผิด ${rgWrong} ข้อ — มีแนวโน้มสับสนสีโทนแดง เขียว หรือน้ำตาล</li>`;
+        }
+        if (byWrong > 0) {
+          html += `<li>กลุ่ม <strong>น้ำเงิน-เหลือง</strong> ผิด ${byWrong} ข้อ — มีแนวโน้มสับสนคู่สีโทนน้ำเงินกับเหลือง/ชมพู</li>`;
+        }
+        if (luWrong > 0) {
+          html += `<li>กลุ่ม <strong>ความสว่าง / แยกเฉดสี</strong> ผิด ${luWrong} ข้อ — อาจแยกความต่างของระดับความเข้ม-สว่างได้ยาก</li>`;
+        }
+        if (dmWrong > 0) {
+          html += `<li>กลุ่ม <strong>เช็กหน้าจอ / พื้นฐาน</strong> ผิด ${dmWrong} ข้อ — ลองเช็กความสว่างหน้าจอหรือโหมดสีหน้าจอดูก่อนนะครับ</li>`;
+        }
+        html += `</ul>`;
+      }
+
+      document.getElementById("summary-content").innerHTML = html;
+    }
+
+    startNewRound();
+  </script>
+</body>
+</html>
